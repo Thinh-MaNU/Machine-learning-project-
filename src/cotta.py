@@ -243,6 +243,9 @@ class CoTTA(nn.Module):
                 continue
 
             source_weight = self.source_Param_dict[name]
+            if source_weight.device != param.device:
+             source_weight = source_weight.to(param.device)
+             self.source_Param_dict[name] = source_weight
 
             if self.restoration_mode == "random" or param.grad is None:
                 mask = torch.empty_like(param.data).bernoulli_(self.restoration_p)
