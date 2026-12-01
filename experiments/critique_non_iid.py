@@ -177,6 +177,7 @@ def evaluate_with_balanced_buffer(
     eval_chunk_size: int = 32,
     buffer_capacity: int = 200,
     seed: int = 42,
+    fast_eval: bool = False,
     use_wandb: bool = True,
 ) -> Dict[str, object]:
     """Đánh giá CoTTA kết hợp Class-Balanced Replay Buffer chống sụp đổ Batch nhỏ/Non-i.i.d."""
@@ -200,7 +201,13 @@ def evaluate_with_balanced_buffer(
             project=str(cfg.get("wandb_project", "cotta-reproduction")),
             name=run_name,
             tags=["lab2", "critique-2", "buffer-fix"],
-            config={**cfg, "fix": "class_balanced_buffer", "adapt_every": adapt_every, "seed": seed},
+            config={
+                **cfg,
+                "fix": "class_balanced_buffer",
+                "adapt_every": adapt_every,
+                "fast_eval": fast_eval,
+                "seed": seed,
+            },
             reinit=True,
         )
 
@@ -213,7 +220,6 @@ def evaluate_with_balanced_buffer(
         incorrect = 0
         total = 0
         for images, labels in loader:
-            # Tách thành các khối nhỏ <= eval_chunk_size để khi trộn với buffer, tỷ lệ ảnh lệch lớp luôn nhỏ
             for start in range(0, images.size(0), eval_chunk_size):
                 x_c = images[start : start + eval_chunk_size].to(device)
                 y_c = labels[start : start + eval_chunk_size].to(device)
@@ -222,10 +228,16 @@ def evaluate_with_balanced_buffer(
                 with torch.no_grad():
                     if x_buf is not None and x_buf.size(0) >= 16:
                         x_eval = torch.cat([x_c, x_buf.to(device)], dim=0)
-                        probs_all, _, _ = adapter.generate_pseudo_labels(x_eval)
+                        if fast_eval:
+                            probs_all = torch.softmax(adapter.teacher(x_eval).float(), dim=1)
+                        else:
+                            probs_all, _, _ = adapter.generate_pseudo_labels(x_eval)
                         probs_c = probs_all[: x_c.size(0)]
                     else:
-                        probs_c, _, _ = adapter.generate_pseudo_labels(x_c)
+                        if fast_eval:
+                            probs_c = torch.softmax(adapter.teacher(x_c).float(), dim=1)
+                        else:
+                            probs_c, _, _ = adapter.generate_pseudo_labels(x_c)
 
                 preds_c = probs_c.argmax(dim=1)
                 incorrect += int((preds_c != y_c).sum().item())
@@ -426,7 +438,7 @@ def main() -> None:
         res_b4 = evaluate_with_balanced_buffer(
             base_model=base_model, domain_loaders=loaders_b4, cfg={**cfg, "batch_size": 4},
             device=device, run_name=f"lab2_buffer_fix_B4_seed{args.seed}",
-            adapt_every=32, eval_chunk_size=4, seed=args.seed, use_wandb=not args.no_wandb,
+            adapt_every=32, eval_chunk_size=4, seed=args.seed, fast_eval=False, use_wandb=not args.no_wandb,
         )
         with open("outputs/lab2_buffer_fix_b4.json", "w", encoding="utf-8") as f:
             json.dump(res_b4, f, indent=2, ensure_ascii=False)
@@ -446,7 +458,7 @@ def main() -> None:
         res_d01 = evaluate_with_balanced_buffer(
             base_model=base_model, domain_loaders=loaders_d01, cfg=cfg,
             device=device, run_name=f"lab2_buffer_fix_delta0.1_seed{args.seed}",
-            adapt_every=200, eval_chunk_size=32, seed=args.seed, use_wandb=not args.no_wandb,
+            adapt_every=200, eval_chunk_size=50, seed=args.seed, fast_eval=True, use_wandb=not args.no_wandb,
         )
         with open("outputs/lab2_buffer_fix_d01.json", "w", encoding="utf-8") as f:
             json.dump(res_d01, f, indent=2, ensure_ascii=False)
