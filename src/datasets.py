@@ -150,3 +150,108 @@ def get_gradual_sequence(seed: int = 42) -> List[Tuple[str, int]]:
         for sev in severities:
             sequence.append((corr, sev))
     return sequence
+
+
+def load_subset_corruption_dataloader(
+    data_root: str,
+    corruption: str,
+    severity: int = 5,
+    batch_size: int = 200,
+    max_samples: int = 500,
+) -> DataLoader:
+    """Nạp một tập con cố định gồm max_samples ảnh đầu tiên cho thí nghiệm Batch Size.
+
+    Giúp so sánh công bằng các kích thước batch B ∈ {200, 64, 16, 4, 1} trên cùng dữ liệu
+    mà vẫn đảm bảo thời gian chạy khả thi ở B = 1.
+
+    Parameters:
+        data_root (str): Thư mục chứa các file .npy.
+        corruption (str): Tên loại corruption.
+        severity (int): Mức độ nhiễu từ 1 đến 5. Mặc định là 5.
+        batch_size (int): Kích thước mỗi batch kiểm thử.
+        max_samples (int): Số lượng ảnh lấy mỗi miền (mặc định: 500).
+
+    Returns:
+        DataLoader: DataLoader chứa max_samples ảnh đầu tiên của miền.
+    """
+    images, labels = load_corruption_arrays(data_root, corruption, severity)
+    images = images[:max_samples]
+    labels = labels[:max_samples]
+    dataset = TensorDataset(images, labels)
+    return DataLoader(dataset, batch_size=batch_size, shuffle=False, num_workers=0)
+
+
+def load_dirichlet_non_iid_dataloader(
+    data_root: str,
+    corruption: str,
+    severity: int = 5,
+    batch_size: int = 200,
+    delta: float = 0.1,
+    num_slots: int = 50,
+    seed: int = 42,
+) -> DataLoader:
+    """Sắp xếp lại luồng dữ liệu theo phân phối Dirichlet Non-i.i.d. (lệch lớp cục bộ).
+
+    Giữ nguyên toàn bộ 10.000 mẫu của miền nhưng phân bổ các lớp vào num_slots chặng liên tiếp
+    dựa trên vector tỷ lệ lấy mẫu từ Dir(delta). Giá trị delta càng nhỏ thì các batch liên tiếp
+    càng mất cân bằng lớp nghiêm trọng (tương quan nhãn theo thời gian).
+
+    Parameters:
+        data_root (str): Thư mục chứa các file .npy.
+        corruption (str): Tên loại corruption.
+        severity (int): Mức độ nhiễu từ 1 đến 5.
+        batch_size (int): Kích thước mỗi batch.
+        delta (float): Tham số tập trung của phân phối Dirichlet (VD: 100.0, 1.0, 0.5, 0.1).
+        num_slots (int): Số chặng chia luồng dữ liệu (mặc định: 50 -> ~200 ảnh/chặng).
+        seed (int): Seed cố định cho quá trình chia dữ liệu.
+
+    Returns:
+        DataLoader: DataLoader trả về luồng ảnh Non-i.i.d. nối tiếp.
+    """
+    images, labels = load_corruption_arrays(data_root, corruption, severity)
+    labels_np = labels.numpy()
+    num_classes = int(labels_np.max()) + 1
+    rng = np.random.default_rng(seed)
+
+    slots: List[List[int]] = [[] for _ in range(num_slots)]
+    for cls_id in range(num_classes):
+        cls_indices = np.where(labels_np == cls_id)[0]
+        rng.shuffle(cls_indices)
+
+        proportions = rng.dirichlet(np.repeat(delta, num_slots))
+        split_points = (np.cumsum(proportions)[:-1] * len(cls_indices)).astype(int)
+        cls_splits = np.split(cls_indices, split_points)
+
+        for slot_idx, chunk in enumerate(cls_splits):
+            slots[slot_idx].extend(chunk.tolist())
+
+    ordered_indices: List[int] = []
+    for slot in slots:
+        rng.shuffle(slot)
+        ordered_indices.extend(slot)
+
+    idx_tensor = torch.tensor(ordered_indices, dtype=torch.long)
+    dataset = TensorDataset(images[idx_tensor], labels[idx_tensor])
+    return DataLoader(dataset, batch_size=batch_size, shuffle=False, num_workers=0)
+
+
+def compute_stream_balance_stats(loader: DataLoader, num_classes: int = 10) -> Tuple[float, float]:
+    """Đo mức độ đa dạng lớp trung bình trên mỗi batch trong một DataLoader.
+
+    Parameters:
+        loader (DataLoader): DataLoader cần thống kê.
+        num_classes (int): Tổng số lớp phân loại (mặc định: 10 cho CIFAR-10-C).
+
+    Returns:
+        Tuple[float, float]: (Số lớp trung bình xuất hiện trong 1 batch, Entropy nhãn trung bình/batch).
+    """
+    unique_counts: List[int] = []
+    entropies: List[float] = []
+    for _, y in loader:
+        counts = torch.bincount(y, minlength=num_classes).float()
+        unique_counts.append(int((counts > 0).sum().item()))
+        probs = counts / counts.sum().clamp(min=1.0)
+        probs = probs[probs > 0]
+        ent = float(-(probs * torch.log(probs)).sum().item())
+        entropies.append(ent)
+    return float(np.mean(unique_counts)), float(np.mean(entropies))

@@ -1,0 +1,94 @@
+[
+  {
+    "num_aug": 1,
+    "mean_error": 21.22,
+    "wall_clock_sec": 1242.32,
+    "ms_per_batch": 1656.43,
+    "per_corruption": {
+      "gaussian_noise": 30.45,
+      "shot_noise": 26.75,
+      "impulse_noise": 36.61,
+      "defocus_blur": 20.4,
+      "glass_blur": 33.27,
+      "motion_blur": 17.62,
+      "zoom_blur": 16.9,
+      "snow": 15.83,
+      "frost": 16.54,
+      "fog": 13.73,
+      "brightness": 7.96,
+      "contrast": 22.92,
+      "elastic_transform": 20.17,
+      "pixelate": 18.17,
+      "jpeg_compression": 21.03
+    }
+  },
+  {
+    "num_aug": 4,
+    "mean_error": 18.15,
+    "wall_clock_sec": 1463.1,
+    "ms_per_batch": 1950.8,
+    "per_corruption": {
+      "gaussian_noise": 24.97,
+      "shot_noise": 22.0,
+      "impulse_noise": 31.27,
+      "defocus_blur": 15.72,
+      "glass_blur": 29.28,
+      "motion_blur": 14.95,
+      "zoom_blur": 13.48,
+      "snow": 14.99,
+      "frost": 14.91,
+      "fog": 12.79,
+      "brightness": 7.54,
+      "contrast": 17.43,
+      "elastic_transform": 18.57,
+      "pixelate": 15.28,
+      "jpeg_compression": 19.03
+    }
+  },
+  {
+    "num_aug": 8,
+    "mean_error": 17.63,
+    "wall_clock_sec": 1756.34,
+    "ms_per_batch": 2341.78,
+    "per_corruption": {
+      "gaussian_noise": 23.96,
+      "shot_noise": 20.47,
+      "impulse_noise": 30.04,
+      "defocus_blur": 15.12,
+      "glass_blur": 28.72,
+      "motion_blur": 14.04,
+      "zoom_blur": 13.19,
+      "snow": 15.0,
+      "frost": 14.36,
+      "fog": 12.99,
+      "brightness": 7.72,
+      "contrast": 16.29,
+      "elastic_transform": 18.84,
+      "pixelate": 14.86,
+      "jpeg_compression": 18.81
+    }
+  },
+  {
+    "num_aug": 16,
+    "mean_error": 17.37,
+    "wall_clock_sec": 2342.6,
+    "ms_per_batch": 3123.47,
+    "per_corruption": {
+      "gaussian_noise": 23.27,
+      "shot_noise": 20.26,
+      "impulse_noise": 29.49,
+      "defocus_blur": 14.62,
+      "glass_blur": 28.41,
+      "motion_blur": 14.15,
+      "zoom_blur": 12.73,
+      "snow": 15.13,
+      "frost": 14.34,
+      "fog": 12.91,
+      "brightness": 7.79,
+      "contrast": 16.21,
+      "elastic_transform": 18.42,
+      "pixelate": 14.36,
+      "jpeg_compression": 18.44
+    }
+  }
+]

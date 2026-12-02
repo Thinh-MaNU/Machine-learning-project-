@@ -1,0 +1,14 @@
+{
+  "run_name": "lab2_buffer_fix_B4_seed42",
+  "fix": "class_balanced_buffer",
+  "mean_error": 26.16,
+  "wall_clock_sec": 2685.35,
+  "sec_per_1k_images": 1074.14,
+  "per_corruption": {
+    "gaussian_noise": 25.6,
+    "defocus_blur": 31.8,
+    "snow": 20.2,
+    "contrast": 26.6,
+    "jpeg_compression": 26.6
+  }
+}

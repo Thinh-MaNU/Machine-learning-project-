@@ -1,7 +1,8 @@
 """Module cài đặt thuật toán Continual Test-Time Domain Adaptation (CoTTA).
 
-File này chứa cài đặt từ đầu (reimplementation) của phương pháp CoTTA (CVPR 2022)
-cùng với cơ chế cải tiến Gradient-Guided Restoration phục vụ phân tích phản biện.
+File này chứa cài đặt từ đầu (reimplementation) của phương pháp CoTTA (CVPR 2022),
+hỗ trợ cơ chế cải tiến Gradient-Guided Restoration (Critique 1) và
+Hybrid EMA BatchNorm (Critique 2) phục vụ phân tích phản biện Lab 2.
 """
 
 from copy import deepcopy
@@ -12,40 +13,101 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 
-def configure_model_for_cotta(model: nn.Module) -> nn.Module:
-    """Cấu hình mô hình mạng nơ-ron để hoạt động ở chế độ Continual Test-Time Adaptation.
+class HybridBatchNorm2d(nn.Module):
+    """Lớp BatchNorm2d cải tiến dùng trung bình trượt EMA giữa thống kê nguồn và test batch.
 
-    Đặt mô hình vào chế độ train() và buộc các tầng BatchNorm tính toán thống kê
-    trung bình (mean) và phương sai (variance) trực tiếp trên từng test batch hiện tại
-    thay vì sử dụng running stats của miền nguồn.
+    Khắc phục lỗi sụp đổ thống kê khi batch size nhỏ hoặc luồng dữ liệu Non-i.i.d.
+    bằng cách giữ lại thống kê nguồn ban đầu và cập nhật dần với hệ số momentum nhỏ.
+    """
+
+    def __init__(self, orig_bn: nn.BatchNorm2d, momentum: float = 0.02) -> None:
+        """Khởi tạo từ một lớp nn.BatchNorm2d tiền huấn luyện.
+
+        Args:
+            orig_bn (nn.BatchNorm2d): Lớp BatchNorm2d gốc từ mô hình nguồn.
+            momentum (float): Tốc độ cập nhật running stats từ batch hiện tại.
+        """
+        super().__init__()
+        self.num_features = orig_bn.num_features
+        self.eps = orig_bn.eps
+        self.momentum = momentum
+        self.update_stats = True
+
+        self.weight = orig_bn.weight
+        self.bias = orig_bn.bias
+        self.register_buffer("running_mean", orig_bn.running_mean.clone().detach())
+        self.register_buffer("running_var", orig_bn.running_var.clone().detach())
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        """Cập nhật EMA running stats (nếu bật) và chuẩn hóa bằng thống kê đã làm mượt."""
+        if self.training and self.update_stats and x.size(0) >= 1:
+            with torch.no_grad():
+                batch_mean = x.mean(dim=(0, 2, 3))
+                batch_var = x.var(dim=(0, 2, 3), unbiased=False)
+                self.running_mean.mul_(1.0 - self.momentum).add_(
+                    batch_mean, alpha=self.momentum
+                )
+                self.running_var.mul_(1.0 - self.momentum).add_(
+                    batch_var, alpha=self.momentum
+                )
+
+        return F.batch_norm(
+            x,
+            self.running_mean,
+            self.running_var,
+            self.weight,
+            self.bias,
+            training=False,
+            momentum=0.0,
+            eps=self.eps,
+        )
+
+
+def replace_bn_with_hybrid(module: nn.Module, momentum: float = 0.02) -> nn.Module:
+    """Thay thế toàn bộ nn.BatchNorm2d trong mô hình bằng HybridBatchNorm2d."""
+    for name, child in list(module.named_children()):
+        if isinstance(child, nn.BatchNorm2d):
+            setattr(module, name, HybridBatchNorm2d(child, momentum=momentum))
+        else:
+            replace_bn_with_hybrid(child, momentum=momentum)
+    return module
+
+
+def configure_model_for_cotta(
+    model: nn.Module, bn_mode: str = "batch", bn_momentum: float = 0.02
+) -> nn.Module:
+    """Cấu hình mô hình mạng nơ-ron cho Continual Test-Time Adaptation.
 
     Args:
         model (nn.Module): Mô hình tiền huấn luyện trên miền nguồn.
+        bn_mode (str): "batch" (mặc định bài báo, track_running_stats=False) hoặc
+            "hybrid" (cải tiến giữ EMA running stats chống sụp đổ Non-i.i.d./batch nhỏ).
+        bn_momentum (float): Momentum cập nhật stats khi bn_mode="hybrid".
 
     Returns:
-        nn.Module: Mô hình đã được cấu hình BatchNorm và bật gradient cho toàn bộ tham số.
+        nn.Module: Mô hình đã được cấu hình BatchNorm và bật gradient toàn mạng.
     """
+    if bn_mode not in ("batch", "hybrid"):
+        raise ValueError(f"bn_mode không hợp lệ: {bn_mode}")
+
+    if bn_mode == "hybrid":
+        replace_bn_with_hybrid(model, momentum=bn_momentum)
+
     model.train()
     model.requires_grad_(True)
 
-    for module in model.modules():
-        if isinstance(module, (nn.BatchNorm1d, nn.BatchNorm2d, nn.SyncBatchNorm)):
-            module.track_running_stats = False
-            module.running_mean = None
-            module.running_var = None
+    if bn_mode == "batch":
+        for module in model.modules():
+            if isinstance(module, (nn.BatchNorm1d, nn.BatchNorm2d, nn.SyncBatchNorm)):
+                module.track_running_stats = False
+                module.running_mean = None
+                module.running_var = None
 
     return model
 
 
 def copy_and_freeze_model(model: nn.Module) -> nn.Module:
-    """Tạo một bản sao độc lập của mô hình và đóng băng toàn bộ gradient.
-
-    Args:
-        model (nn.Module): Mô hình gốc cần sao chép.
-
-    Returns:
-        nn.Module: Bản sao của mô hình đã tắt requires_grad trên mọi tham số.
-    """
+    """Tạo một bản sao độc lập của mô hình và đóng băng toàn bộ gradient."""
     copied_model = deepcopy(model)
     for param in copied_model.parameters():
         param.detach_()
@@ -68,21 +130,9 @@ class CoTTA(nn.Module):
         restoration_mode: str = "random",
         loss_type: str = "ce",
         anchor_model: Optional[nn.Module] = None,
+        bn_mode: str = "batch",
     ) -> None:
-        """Khởi tạo bộ thích nghi trực tuyến CoTTA.
-
-        Args:
-            model (nn.Module): Mô hình Student đã cấu hình qua configure_model_for_cotta().
-            optimizer (torch.optim.Optimizer): Bộ tối ưu hóa cập nhật trọng số Student.
-            augment_fn (Optional[Callable]): Hàm biến đổi tăng cường dữ liệu ảnh ngẫu nhiên.
-            ema_alpha (float): Hệ số làm mượt EMA cho Teacher (mặc định: 0.999).
-            restoration_p (float): Tỷ lệ khôi phục trọng số về mô hình nguồn (mặc định: 0.01).
-            confidence_threshold (float): Ngưỡng tự tin p_th để kích hoạt N phép tăng cường.
-            num_augmentations (int): Số lượng phép tăng cường N khi độ tự tin thấp (mặc định: 32).
-            restoration_mode (str): Chế độ khôi phục trọng số ("random" hoặc "gradient_guided").
-            loss_type (str): Hàm mất mát nhất quán ("ce" hoặc "symmetric_ce").
-            anchor_model (Optional[nn.Module]): Bản sao mô hình nguồn nguyên vẹn (eval mode).
-        """
+        """Khởi tạo bộ thích nghi trực tuyến CoTTA."""
         super().__init__()
         if restoration_mode not in ("random", "gradient_guided"):
             raise ValueError(f"restoration_mode không hợp lệ: {restoration_mode}")
@@ -98,11 +148,14 @@ class CoTTA(nn.Module):
         self.num_augmentations = num_augmentations
         self.restoration_mode = restoration_mode
         self.loss_type = loss_type
+        self.bn_mode = bn_mode
 
-        # Teacher sử dụng cấu trúc giống Student (cập nhật EMA)
         self.teacher = copy_and_freeze_model(self.student)
+        if self.bn_mode == "hybrid":
+            for m in self.teacher.modules():
+                if isinstance(m, HybridBatchNorm2d):
+                    m.update_stats = False
 
-        # Anchor model giữ nguyên trạng thái eval() và running_stats gốc từ nguồn
         if anchor_model is not None:
             self.anchor_model = anchor_model
         else:
@@ -120,16 +173,7 @@ class CoTTA(nn.Module):
         teacher_probs: torch.Tensor,
         loss_type: str = "ce",
     ) -> torch.Tensor:
-        """Tính hàm mất mát nhất quán giữa dự đoán của Student và nhãn giả của Teacher.
-
-        Args:
-            student_logits (torch.Tensor): Logits đầu ra của Student, kích thước (B, C).
-            teacher_probs (torch.Tensor): Xác suất nhãn giả từ Teacher, kích thước (B, C).
-            loss_type (str): "ce" hoặc "symmetric_ce".
-
-        Returns:
-            torch.Tensor: Giá trị hàm mất mát vô hướng trung bình trên batch.
-        """
+        """Tính hàm mất mát nhất quán giữa dự đoán của Student và nhãn giả của Teacher."""
         student_log_probs = F.log_softmax(student_logits, dim=1)
         ce_teacher_to_student = -(teacher_probs * student_log_probs).sum(dim=1).mean()
 
@@ -143,14 +187,7 @@ class CoTTA(nn.Module):
 
     @torch.no_grad()
     def generate_pseudo_labels(self, x: torch.Tensor) -> Tuple[torch.Tensor, float, float]:
-        """Sinh nhãn giả từ Teacher có kiểm tra ngưỡng tự tin trên mô hình nguồn f_{theta_0}.
-
-        Args:
-            x (torch.Tensor): Lô ảnh kiểm thử đầu vào tại bước t, kích thước (B, C, H, W).
-
-        Returns:
-            Tuple[torch.Tensor, float, float]: (nhãn giả mềm, độ tự tin nguồn, cờ kích hoạt aug).
-        """
+        """Sinh nhãn giả từ Teacher có kiểm tra ngưỡng tự tin trên mô hình nguồn f_{theta_0}."""
         use_amp = x.is_cuda
         amp_ctx = (
             torch.amp.autocast("cuda", enabled=use_amp)
@@ -182,13 +219,18 @@ class CoTTA(nn.Module):
 
     @torch.no_grad()
     def update_teacher_ema(self) -> None:
-        """Cập nhật trọng số Teacher bằng Exponential Moving Average (EMA)."""
+        """Cập nhật trọng số (và buffers nếu hybrid BN) cho Teacher bằng EMA."""
         for teacher_param, student_param in zip(
             self.teacher.parameters(), self.student.parameters()
         ):
             teacher_param.data.mul_(self.ema_alpha).add_(
                 student_param.data, alpha=1.0 - self.ema_alpha
             )
+
+        if self.bn_mode == "hybrid":
+            for t_buf, s_buf in zip(self.teacher.buffers(), self.student.buffers()):
+                if t_buf.dtype.is_floating_point:
+                    t_buf.data.mul_(0.9).add_(s_buf.data, alpha=0.1)
 
     @torch.no_grad()
     def apply_stochastic_restoration(self) -> None:
@@ -201,6 +243,9 @@ class CoTTA(nn.Module):
                 continue
 
             source_weight = self.source_Param_dict[name]
+            if source_weight.device != param.device:
+             source_weight = source_weight.to(param.device)
+             self.source_Param_dict[name] = source_weight
 
             if self.restoration_mode == "random" or param.grad is None:
                 mask = torch.empty_like(param.data).bernoulli_(self.restoration_p)
@@ -222,14 +267,7 @@ class CoTTA(nn.Module):
             param.data.copy_(mask * source_weight + (1.0 - mask) * param.data)
 
     def forward_and_adapt(self, x: torch.Tensor) -> torch.Tensor:
-        """Thực hiện dự đoán trực tuyến và cập nhật thích nghi mô hình trên 1 test batch.
-
-        Args:
-            x (torch.Tensor): Lô ảnh kiểm thử không nhãn tại bước t, kích thước (B, C, H, W).
-
-        Returns:
-            torch.Tensor: Xác suất dự đoán đầu ra của Teacher cho lô ảnh hiện tại, (B, C).
-        """
+        """Thực hiện dự đoán trực tuyến và cập nhật thích nghi mô hình trên 1 test batch."""
         self.optimizer.zero_grad()
 
         teacher_probs, mean_conf, aug_triggered = self.generate_pseudo_labels(x)
@@ -254,14 +292,7 @@ class CoTTA(nn.Module):
         return teacher_probs
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        """Hàm giao diện chuẩn của nn.Module gọi trực tiếp forward_and_adapt.
-
-        Args:
-            x (torch.Tensor): Lô ảnh kiểm thử đầu vào, kích thước (B, C, H, W).
-
-        Returns:
-            torch.Tensor: Dự đoán xác suất từ Teacher, kích thước (B, num_classes).
-        """
+        """Hàm giao diện chuẩn của nn.Module gọi trực tiếp forward_and_adapt."""
         return self.forward_and_adapt(x)
 
 
@@ -273,27 +304,16 @@ def build_cotta_from_config(
     use_restore: bool = True,
     restoration_mode: str = "random",
     loss_type: str = "ce",
+    bn_mode: str = "batch",
+    bn_momentum: float = 0.02,
 ) -> CoTTA:
-    """Khởi tạo đối tượng CoTTA từ cấu hình YAML, bảo toàn anchor_model nguồn ở eval().
-
-    Args:
-        model (nn.Module): Mô hình tiền huấn luyện trên miền nguồn.
-        cfg (Dict[str, object]): Từ điển cấu hình đọc từ file YAML.
-        augment_fn (Optional[Callable]): Hàm biến đổi ảnh từ src/augmentations.py.
-        use_aug (bool): Bật/tắt Augmentation-Averaged Pseudo-Labels.
-        use_restore (bool): Bật/tắt Stochastic Restoration.
-        restoration_mode (str): "random" hoặc "gradient_guided".
-        loss_type (str): "ce" hoặc "symmetric_ce".
-
-    Returns:
-        CoTTA: Đối tượng CoTTA sẵn sàng chạy online.
-    """
-    # QUAN TRỌNG: Sao chép và đóng băng anchor_model TRƯỚC khi configure_model_for_cotta()
-    # xóa running_mean/running_var của Student!
+    """Khởi tạo đối tượng CoTTA từ cấu hình YAML, bảo toàn anchor_model nguồn ở eval()."""
     anchor_model = copy_and_freeze_model(model)
     anchor_model.eval()
 
-    configured_model = configure_model_for_cotta(model)
+    configured_model = configure_model_for_cotta(
+        model, bn_mode=bn_mode, bn_momentum=bn_momentum
+    )
     optimizer = torch.optim.Adam(
         configured_model.parameters(),
         lr=float(cfg.get("lr", 0.001)),
@@ -314,4 +334,5 @@ def build_cotta_from_config(
         restoration_mode=restoration_mode,
         loss_type=loss_type,
         anchor_model=anchor_model,
+        bn_mode=bn_mode,
     )
