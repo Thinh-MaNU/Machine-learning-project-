@@ -1,0 +1,77 @@
+[
+  {
+    "run_name": "lab2_batch_size_B200_seed42",
+    "bn_mode": "batch",
+    "mean_error": 19.52,
+    "wall_clock_sec": 57.48,
+    "sec_per_1k_images": 22.99,
+    "per_corruption": {
+      "gaussian_noise": 23.8,
+      "defocus_blur": 14.8,
+      "snow": 17.6,
+      "contrast": 17.0,
+      "jpeg_compression": 24.4
+    },
+    "batch_size": 200
+  },
+  {
+    "run_name": "lab2_batch_size_B64_seed42",
+    "bn_mode": "batch",
+    "mean_error": 19.88,
+    "wall_clock_sec": 64.96,
+    "sec_per_1k_images": 25.98,
+    "per_corruption": {
+      "gaussian_noise": 25.2,
+      "defocus_blur": 14.4,
+      "snow": 17.6,
+      "contrast": 18.4,
+      "jpeg_compression": 23.8
+    },
+    "batch_size": 64
+  },
+  {
+    "run_name": "lab2_batch_size_B16_seed42",
+    "bn_mode": "batch",
+    "mean_error": 22.68,
+    "wall_clock_sec": 84.6,
+    "sec_per_1k_images": 33.84,
+    "per_corruption": {
+      "gaussian_noise": 29.2,
+      "defocus_blur": 15.4,
+      "snow": 20.6,
+      "contrast": 21.8,
+      "jpeg_compression": 26.4
+    },
+    "batch_size": 16
+  },
+  {
+    "run_name": "lab2_batch_size_B4_seed42",
+    "bn_mode": "batch",
+    "mean_error": 38.36,
+    "wall_clock_sec": 140.57,
+    "sec_per_1k_images": 56.23,
+    "per_corruption": {
+      "gaussian_noise": 39.6,
+      "defocus_blur": 35.4,
+      "snow": 34.6,
+      "contrast": 39.4,
+      "jpeg_compression": 42.8
+    },
+    "batch_size": 4
+  },
+  {
+    "run_name": "lab2_batch_size_B1_seed42",
+    "bn_mode": "batch",
+    "mean_error": 90.28,
+    "wall_clock_sec": 344.54,
+    "sec_per_1k_images": 137.81,
+    "per_corruption": {
+      "gaussian_noise": 90.4,
+      "defocus_blur": 90.4,
+      "snow": 90.2,
+      "contrast": 90.2,
+      "jpeg_compression": 90.2
+    },
+    "batch_size": 1
+  }
+]

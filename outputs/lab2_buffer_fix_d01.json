@@ -1,0 +1,24 @@
+{
+  "run_name": "lab2_buffer_fix_delta0.1_seed42",
+  "fix": "class_balanced_buffer",
+  "mean_error": 29.52,
+  "wall_clock_sec": 5312.56,
+  "sec_per_1k_images": 35.42,
+  "per_corruption": {
+    "gaussian_noise": 38.75,
+    "shot_noise": 35.28,
+    "impulse_noise": 44.25,
+    "defocus_blur": 22.98,
+    "glass_blur": 44.5,
+    "motion_blur": 24.21,
+    "zoom_blur": 22.02,
+    "snow": 28.1,
+    "frost": 26.35,
+    "fog": 24.77,
+    "brightness": 17.01,
+    "contrast": 22.73,
+    "elastic_transform": 31.77,
+    "pixelate": 27.97,
+    "jpeg_compression": 32.17
+  }
+}
