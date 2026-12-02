@@ -39,7 +39,6 @@ Lê Lâm Huy - 24127394
 │   ├── compare_original.py          # Lab 1 — Đối chiếu bản sạch vs mã nguồn gốc qinenergy/cotta
 │   ├── critique_non_iid.py          # Lab 2 — Phản biện giả định Batch lớn & i.i.d. (Batch Size, Dirichlet & Buffer Fix)
 │   ├── critique_complexity.py       # Lab 2 — Phản biện nút cổ chai độ phức tạp O(N) & Latency thực tế
-│   └── critique_ablation.py         # Kịch bản phản biện bổ sung (Random vs Gradient-Guided Restoration)
 ├── outputs/                         # Toàn bộ kết quả JSON và biểu đồ PNG 300 DPI cho Slide & Poster
 │   └── figures/
 └── notebooks/
